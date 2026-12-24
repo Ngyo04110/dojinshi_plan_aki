@@ -746,10 +746,7 @@
         }
       };
 
-      const cachedRaw = (await getLocalWithTimeout(LOCAL_STATE_KEY))
-        || (await getLocalWithTimeout('doujin_planner_backup_v3'))
-        || safeGetStorage('doujin_planner_local_state_v2')
-        || safeGetStorage('doujin_planner_backup');
+      const cachedRaw = await getLocalWithTimeout(LOCAL_STATE_KEY);
 
       hasPendingLocalChanges = safeGetStorage(LOCAL_PENDING_KEY) === 'true';
       localPendingTimestamp = Number(safeGetStorage(LOCAL_PENDING_TS_KEY)) || 0;
@@ -840,23 +837,15 @@
             applyLoadedData(val);
             await persistStateLocally(false);
             updateSyncBadge('synced', '已連線');
-          } else if (!hasLocalCache && !localCacheMeaningful && isFirstCloudResponse) {
+          } else if (!cloudMeaningful && isFirstCloudResponse && !hasLocalCache) {
             updateSyncBadge('synced', '已連線（雲端目前無資料）');
-          } else if (!cloudMeaningful && (localCacheMeaningful || lastKnownCloudStats.eventsCount > 0 || lastKnownCloudStats.boothsCount > 0)) {
-            const backupRaw = (await AppLocalDB.get(LOCAL_CLOUD_SNAPSHOT_KEY)) || (await AppLocalDB.get('doujin_planner_backup_v3'));
-            if (!hasAnyMeaningfulData(getPersistablePayload()) && backupRaw) {
-              try {
-                const backupObj = JSON.parse(backupRaw);
-                if (hasAnyMeaningfulData(backupObj)) {
-                  applyLoadedData(backupObj);
-                  await persistStateLocally(true);
-                  updateSyncBadge('pending', '已從備份還原 · 待同步');
-                  render();
-                  return;
-                }
-              } catch (e) {}
-            }
-            updateSyncBadge('error', '雲端為空 · 已保護本地資料');
+          } else if (!cloudMeaningful && hasLocalCache) {
+            // 雲端確實為空時，清掉舊快照避免持續顯示「雲端為空 · 已保護本地資料」並卡住同步
+            clearPendingFlag();
+            lastCloudSnapshotObj = null;
+            saveKnownCloudStats({ eventsCount: 0, boothsCount: 0, itemsCount: 0, imagesCount: 0, updatedAt: 0 });
+            await AppLocalDB.set(LOCAL_CLOUD_SNAPSHOT_KEY, '');
+            updateSyncBadge('synced', '已連線（雲端為空）');
           }
           render();
         }, (err) => {
