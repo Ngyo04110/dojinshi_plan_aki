@@ -507,13 +507,32 @@
       }
     }
 
+    let loadingOverlayTimer = null;
+
     function setLoadingOverlay(visible, text = '正在載入資料...') {
       const overlay = document.getElementById('loading-overlay');
       const textEl = document.getElementById('loading-overlay-text');
       if (textEl) textEl.textContent = text;
-      if (overlay) {
-        if (visible) overlay.classList.remove('hidden');
-        else overlay.classList.add('hidden');
+      if (!overlay) return;
+
+      if (visible) {
+        overlay.classList.remove('hidden');
+        overlay.style.display = '';
+        overlay.style.pointerEvents = 'auto';
+        if (loadingOverlayTimer) clearTimeout(loadingOverlayTimer);
+        loadingOverlayTimer = setTimeout(() => {
+          overlay.classList.add('hidden');
+          overlay.style.display = 'none';
+          overlay.style.pointerEvents = 'none';
+        }, 3000);
+      } else {
+        if (loadingOverlayTimer) {
+          clearTimeout(loadingOverlayTimer);
+          loadingOverlayTimer = null;
+        }
+        overlay.classList.add('hidden');
+        overlay.style.display = 'none';
+        overlay.style.pointerEvents = 'none';
       }
     }
 
@@ -716,8 +735,19 @@
       const savedLastTime = safeGetStorage(LOCAL_LAST_SAVED_KEY);
       if (savedLastTime) updateLastSavedDisplay(savedLastTime);
 
-      const cachedRaw = (await AppLocalDB.get(LOCAL_STATE_KEY))
-        || (await AppLocalDB.get('doujin_planner_backup_v3'))
+      const getLocalWithTimeout = async (key, timeoutMs = 1200) => {
+        try {
+          return await Promise.race([
+            AppLocalDB.get(key),
+            new Promise((resolve) => setTimeout(() => resolve(safeGetStorage(key)), timeoutMs))
+          ]);
+        } catch (e) {
+          return safeGetStorage(key);
+        }
+      };
+
+      const cachedRaw = (await getLocalWithTimeout(LOCAL_STATE_KEY))
+        || (await getLocalWithTimeout('doujin_planner_backup_v3'))
         || safeGetStorage('doujin_planner_local_state_v2')
         || safeGetStorage('doujin_planner_backup');
 
@@ -741,10 +771,11 @@
               saveKnownCloudStats(localStats);
             }
             render();
-            setLoadingOverlay(false);
           }
         } catch (e) {
           console.warn('本地快取解析失敗:', e);
+        } finally {
+          setLoadingOverlay(false);
         }
       }
 
@@ -836,13 +867,13 @@
         });
 
         setTimeout(() => {
-          const overlay = document.getElementById('loading-overlay');
-          if (overlay && !overlay.classList.contains('hidden')) {
-            setLoadingOverlay(false);
-            updateSyncBadge('error', '連線逾時 · 已鎖定防覆蓋');
-            render();
+        const overlay = document.getElementById('loading-overlay');
+        if (overlay && (!overlay.classList.contains('hidden') || overlay.style.display !== 'none')) {
+        setLoadingOverlay(false);
+        updateSyncBadge('error', '連線逾時 · 已鎖定防覆蓋');
+        render();
           }
-        }, 4500);
+        }, 2500);
 
         setInterval(() => {
           if (useFirebase && db) {
